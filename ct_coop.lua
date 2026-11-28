@@ -6,6 +6,8 @@
 -- lider e gravada num arquivo; a outra instancia le esse arquivo e escreve
 -- os dados no objeto do membro 2 da party dela.
 --
+-- v14: ASSISTIR. Do boot ate o jogo detectar o 2o personagem o P2 so assiste a tela do P1
+--     (savestate inicial + reproducao dos botoes). Depois cada um joga por conta propria.
 -- v13: CHAT DE JOGATINA. End abre e recolhe o painel; mensagens sem rotulos de jogador.
 --     O chat usa arquivos proprios no mesmo canal de troca do coop e nao altera a ROM.
 -- v12: PORTAO REFEITO. (1) "L+R: IR AGORA" saiu: o botao B do menu cancela a saida e o jogador
@@ -69,15 +71,17 @@
 --   COOP_JOINT       (opcional) false = desliga a batalha em dupla (sempre solo)
 --   COOP_GATE        (opcional) false = desliga o portao de saida (cada um sai quando quiser)
 
-local ROLE  = COOP_ROLE or "p1"
-local PEER  = (ROLE == "p1") and "p2" or "p1"
-local DIR   = COOP_DIR or "."
-local NEAR_TILES = tonumber(COOP_NEAR_TILES) or 5   -- "perto" = ate N tiles (16 px cada)
-local JOINT_ON   = (COOP_JOINT ~= false)           -- false = nunca faz batalha em dupla
+-- Constantes agrupadas numa tabela unica: o Lua limita a 200 variaveis locais por arquivo.
+local K = {}
+K.ROLE  = COOP_ROLE or "p1"
+K.PEER  = (K.ROLE == "p1") and "p2" or "p1"
+K.DIR   = COOP_DIR or "."
+K.NEAR_TILES = tonumber(COOP_NEAR_TILES) or 5   -- "perto" = ate N tiles (16 px cada)
+K.JOINT_ON   = (COOP_JOINT ~= false)           -- false = nunca faz batalha em dupla
 
-local MEM = emu.memType.snesWorkRam or emu.memType.workRam -- WRAM, 0 = $7E0000
-local IO_OK = (io ~= nil and io.open ~= nil)
-local NPC_SYNC = true   -- false = nao sincroniza NPCs (P2 segue as posicoes do P1)
+K.MEM = emu.memType.snesWorkRam or emu.memType.workRam -- WRAM, 0 = $7E0000
+K.IO_OK = (io ~= nil and io.open ~= nil)
+K.NPC_SYNC = true   -- false = nao sincroniza NPCs (P2 segue as posicoes do P1)
 
 -- Chat independente da ROM: cada jogador escreve somente no proprio arquivo.
 -- A interface fica recolhida durante a jogatina e nao toma botoes do controle.
@@ -116,22 +120,22 @@ local A = {
   CHR_SLOTS = 0x018D, -- Chr_ObjSlot: 7 bytes, slot de cada personagem jogavel
 }
 
-local HOOK_CALC_START = 0xC0AB45 -- Obj_CalcScreenPos (entrada)
-local HOOK_CALC_END   = 0xC0ABA1 -- Obj_CalcScreenPos (RTS)
-local HOOK_BATTLE_ENTER = 0xC10000 -- EngCall_BattleMain: TODA batalha do campo passa aqui
-local HOOK_BATTLE_EXIT  = 0xC10006 -- BattleSys_ExitVec: fim da batalha
-local HOOK_BATTLE_BACK  = 0xC018AB -- DefaultHandler, logo depois do JSL EngCall_BattleMain ($C0:18A7):
+K.HOOK_CALC_START = 0xC0AB45 -- Obj_CalcScreenPos (entrada)
+K.HOOK_CALC_END   = 0xC0ABA1 -- Obj_CalcScreenPos (RTS)
+K.HOOK_BATTLE_ENTER = 0xC10000 -- EngCall_BattleMain: TODA batalha do campo passa aqui
+K.HOOK_BATTLE_EXIT  = 0xC10006 -- BattleSys_ExitVec: fim da batalha
+K.HOOK_BATTLE_BACK  = 0xC018AB -- DefaultHandler, logo depois do JSL EngCall_BattleMain ($C0:18A7):
                                    -- a batalha acabou de vez e o campo vai ser refeito
-local BM_ACTIVE_PC = 0x95D5        -- BattleMenu_ActivePc: slot do PC cujo menu esta aberto (negativo = nenhum)
+K.BM_ACTIVE_PC = 0x95D5        -- BattleMenu_ActivePc: slot do PC cujo menu esta aberto (negativo = nenhum)
 A.BM_ROSTER     = 0xA6D9        -- BattleMenu_Roster (3 B): entrada i = slot i se o PC i espera comando, negativo = nao
 A.BM_ROSTER_IDX = 0xA6DD        -- BattleMenu_RosterIdx: entrada do roster cujo menu esta NA TELA
 A.BM_SUBMENU    = 0x95DB        -- BattleMenu_Submenu: 0 principal, 1 tecnicas, 2 itens
 A.BM_TARGETSEL  = 0x9609        -- BattleMenu_TargetSelect: != 0 enquanto escolhe alvo
 
-local function u8(a)  return emu.read(a, MEM) end
-local function u16(a) return emu.readWord(a, MEM) end
-local function w8(a, v)  emu.write(a, v % 0x100, MEM) end
-local function w16(a, v) emu.writeWord(a, v % 0x10000, MEM) end
+local function u8(a)  return emu.read(a, K.MEM) end
+local function u16(a) return emu.readWord(a, K.MEM) end
+local function w8(a, v)  emu.write(a, v % 0x100, K.MEM) end
+local function w16(a, v) emu.writeWord(a, v % 0x10000, K.MEM) end
 
 local function text(y, s)
   emu.drawString(2, y + 8, s, 0xFFFFFF, 0xFF000000) -- +8: o Mesen corta o topo (overscan)
@@ -181,7 +185,7 @@ local function writeObj(off, d)
 end
 
 local function writeMine(t)
-  local f = io.open(DIR .. "/state_" .. ROLE .. ".txt", "w")
+  local f = io.open(K.DIR .. "/state_" .. K.ROLE .. ".txt", "w")
   if not f then return end
   f:write(string.format("%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|END",
     t.seq, t.loc, t.x, t.y, t.facing, t.row, t.col, t.timer,
@@ -190,7 +194,7 @@ local function writeMine(t)
 end
 
 local function readPeer()
-  local f = io.open(DIR .. "/state_" .. PEER .. ".txt", "r")
+  local f = io.open(K.DIR .. "/state_" .. K.PEER .. ".txt", "r")
   if not f then return nil end
   local line = f:read("*l")
   f:close()
@@ -228,14 +232,14 @@ local function publishNpcs(loc, n)
       end
     end
   end
-  local f = io.open(DIR .. "/state_" .. ROLE .. "_npc.txt", "w")
+  local f = io.open(K.DIR .. "/state_" .. K.ROLE .. "_npc.txt", "w")
   if not f then return end
   f:write(string.format("%d|%d|", n, loc) .. table.concat(parts, ";") .. "|END")
   f:close()
 end
 
 local function readNpcs(role)
-  local f = io.open(DIR .. "/state_" .. role .. "_npc.txt", "r")
+  local f = io.open(K.DIR .. "/state_" .. role .. "_npc.txt", "r")
   if not f then return nil end
   local line = f:read("*l")
   f:close()
@@ -269,13 +273,13 @@ local coopStarted, coopStartedAt = false, 0
 -- ------------------------------------------------- menu automatico (so o P2)
 local press = nil                       -- "x" / "b" durante o inputPolled
 local autoPhase, autoTimer, autoTries = 0, 0, 0
-local MAX_TRIES = 3
+K.MAX_TRIES = 3
 
 local function autoReset() autoPhase, autoTimer, press = 0, 0, nil end
 
 -- avanca a sequencia: espera -> X (abre) -> espera -> B (fecha) -> espera
 local function autoStep(canStart)
-  if autoTries >= MAX_TRIES then press = nil; return end
+  if autoTries >= K.MAX_TRIES then press = nil; return end
   if autoPhase == 0 then
     if not canStart then autoTimer = 0; return end
     autoTimer = autoTimer + 1
@@ -297,7 +301,9 @@ local function autoStep(canStart)
 end
 
 local lockPoll = nil   -- definida na secao da batalha em dupla (devolve true se tratou o poll)
+local specPoll = nil   -- definida na secao ASSISTIR (devolve true se tratou o poll)
 local function onInputPolled()
+  if specPoll and specPoll() then return end   -- antes do coop: P2 assiste o P1
   if not coopStarted then return end
   G.capture()                             -- guarda os botoes de verdade (antes de congelar)
   if Chat.pollInput then Chat.pollInput() end
@@ -346,7 +352,7 @@ local W = {
                    -- esta na animacao de "parado" ($A2), que usa tiles extras que
                    -- so existem na folha do lider (o membro 2 nao os tem)
 }
-local IDLE_AT = 0xF0
+K.IDLE_AT = 0xF0
 -- nuvem do mapa-mundi: BG3 (C2Scene_TaskBg3Drift & cia). Enderecos do ChronoRET.
 W.BG1H, W.BG1V = 0x0020, 0x0026   -- C2Scene_Bg1HScroll / Bg1VScroll (o terreno)
 W.BG3H, W.BG3V = 0x0024, 0x002A   -- C2Scene_Bg3HScroll / Bg3VScroll (a nuvem)
@@ -360,17 +366,17 @@ W.VAR22 = 0x22                    -- C2Scene_EffectTask.Var22: contador de quadr
 -- que cada um aponta para os tiles do proprio slot. Lemos os dois scripts da ROM
 -- ($C3:E000 = tabela de ponteiros) e montamos uma tabela quadro-do-lider ->
 -- quadro-do-membro-1. Assim o boneco do outro jogador faz a animacao de verdade.
-local ROMMEM = emu.memType.snesMemory
-local ANIM_TABLE = 0xC3E000
+K.ROMMEM = emu.memType.snesMemory
+K.ANIM_TABLE = 0xC3E000
 local ANIM_IDLE_LEADER, ANIM_IDLE_SLOT1 = 0xA2, 0xA3
 
-local function rom8(a)  return emu.read(a, ROMMEM) end
+local function rom8(a)  return emu.read(a, K.ROMMEM) end
 local function rom16(a) return rom8(a) + rom8(a + 1) * 256 end
 
 -- ops da animacao: 0-2 = 2 bytes, 3 (volta) / 7 (fim) param, 4 mostra quadro (4 bytes),
 -- 5 espera (2 bytes), 6 sobe tiles para a VRAM (8 bytes)
 local function parseAnim(n)
-  local base = 0xC30000 + rom16(ANIM_TABLE + n * 2)
+  local base = 0xC30000 + rom16(K.ANIM_TABLE + n * 2)
   local frames, vram = {}, {}
   local pc = 0
   for _ = 1, 200 do
@@ -415,7 +421,7 @@ local function buildIdleMap()
   end)
   if not ok then idleMapInfo = "erro: " .. tostring(err) end
 end
-local HOOK_SPRADD = 0xC20B53 -- C2Scene_SprAdd (entrada)
+K.HOOK_SPRADD = 0xC20B53 -- C2Scene_SprAdd (entrada)
 
 local wApply, wHide = nil, nil          -- ordens para o gancho do SprAdd
 local wSaved = nil                      -- posicao propria do membro, devolvida no fim do frame
@@ -451,7 +457,7 @@ local function dumpHandlers()
 end
 
 local function writeWorldState(t)
-  local f = io.open(DIR .. "/state_w_" .. ROLE .. ".txt", "w")
+  local f = io.open(K.DIR .. "/state_w_" .. K.ROLE .. ".txt", "w")
   if not f then return end
   f:write(string.format("%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|END",
     t.seq, t.loc, t.x, t.y, t.fp, t.fb, t.leader, t.m2, t.mode, t.idle or 0,
@@ -460,7 +466,7 @@ local function writeWorldState(t)
 end
 
 local function readWorldPeer()
-  local f = io.open(DIR .. "/state_w_" .. PEER .. ".txt", "r")
+  local f = io.open(K.DIR .. "/state_w_" .. K.PEER .. ".txt", "r")
   if not f then return nil end
   local line = f:read("*l")
   f:close()
@@ -488,8 +494,8 @@ end
 local function worldHost(peerEnter)
   local me = wEnter or 0
   if me == 0 or not peerEnter or peerEnter == 0 then return "p1" end
-  if peerEnter < me then return PEER end
-  if peerEnter > me then return ROLE end
+  if peerEnter < me then return K.PEER end
+  if peerEnter > me then return K.ROLE end
   return "p1"
 end
 
@@ -583,7 +589,7 @@ function Chat.justPressed(name)
 end
 
 function Chat.path(role)
-  return DIR .. "/chat_" .. role .. ".txt"
+  return K.DIR .. "/chat_" .. role .. ".txt"
 end
 
 function Chat.readRole(role)
@@ -601,7 +607,7 @@ function Chat.readRole(role)
 end
 
 function Chat.writeOwn()
-  local path = Chat.path(ROLE)
+  local path = Chat.path(K.ROLE)
   local tmp = path .. ".tmp"
   local f = io.open(tmp, "w")
   if not f then f = io.open(path, "w") end
@@ -630,8 +636,8 @@ function Chat.refresh(force)
   if (not force) and frame < Chat.nextRead then return end
   Chat.nextRead = frame + 12 -- leitura 5 vezes por segundo, sem I/O excessivo
   local all = {}
-  local myLog = Chat.readRole(ROLE)
-  local peerLog = Chat.readRole(PEER)
+  local myLog = Chat.readRole(K.ROLE)
+  local peerLog = Chat.readRole(K.PEER)
   local myMax, peerMax, peerLatest = Chat.sequence, Chat.peerSeen, nil
   for _, m in ipairs(myLog) do
     all[#all + 1] = m
@@ -670,7 +676,7 @@ function Chat.send()
   if #message > 32 then message = message:sub(1, 32) end
   Chat.sequence = Chat.sequence + 1
   local stamp = (os and os.time and os.time()) or frame
-  Chat.ownLog[#Chat.ownLog + 1] = { role = ROLE, stamp = stamp, id = Chat.sequence, text = message }
+  Chat.ownLog[#Chat.ownLog + 1] = { role = K.ROLE, stamp = stamp, id = Chat.sequence, text = message }
   while #Chat.ownLog > 8 do table.remove(Chat.ownLog, 1) end
   Chat.writeOwn()
   Chat.input = ""
@@ -728,7 +734,7 @@ Chat.draw = function()
     for i = first, #Chat.items do
       local m = Chat.items[i]
       -- A cor diferencia visualmente as mensagens locais e recebidas, sem rotulos.
-      local color = (m.role == ROLE) and 0xAFC8F4 or 0x83D9B6
+      local color = (m.role == K.ROLE) and 0xAFC8F4 or 0x83D9B6
       G.str(x + 10, y + 22 + row * 9, Chat.clip(m.text, 39), color)
       row = row + 1
     end
@@ -759,17 +765,17 @@ local hostRole, lastLoc, lastPeerLoc = nil, nil, nil -- dono do cenario atual ("
 -- passo pendente do lider). O P1 publica D e as fases (Var22) das tarefas da
 -- nuvem; o P2 so escorrega o BG3 para BG1 + D do P1 (no maximo 1 px por quadro,
 -- ou de uma vez se a diferenca for grande) e ajusta as fases se divergirem.
-local DRIFT_HANDLERS = { [0x75C3] = true, [0x75FD] = true } -- C2Scene_TaskBg3Drift / DriftWave
-local WAVE_HANDLER   = 0x7652                                -- C2Scene_TaskBg3Wave
+K.DRIFT_HANDLERS = { [0x75C3] = true, [0x75FD] = true } -- C2Scene_TaskBg3Drift / DriftWave
+K.WAVE_HANDLER   = 0x7652                                -- C2Scene_TaskBg3Wave
 
 local function findCloudTasks()
   local drift, wave
   for i = 0, W.TCOUNT - 1 do
     local rec = W.TASKS + i * W.TSIZE
     local h = u16(rec)
-    if DRIFT_HANDLERS[h] then
+    if K.DRIFT_HANDLERS[h] then
       drift = drift or rec
-    elseif h == WAVE_HANDLER then
+    elseif h == K.WAVE_HANDLER then
       wave = wave or rec
     end
   end
@@ -825,18 +831,18 @@ end
 -- do P1 pela ordem dos slots e, se a posicao divergir alem de uma folga pequena,
 -- copia o registro inteiro (posicao + velocidade + estado do script + animacao).
 -- Depois disso as duas janelas rodam o mesmo script na mesma fase.
-local BIRD_HANDLER = 0x0F63         -- C2Scene_TaskRunScript
-local BIRD_ANIM    = 0x0B           -- .AnimPtr (16 bits): != 0 = tem animacao (e sprite)
+K.BIRD_HANDLER = 0x0F63         -- C2Scene_TaskRunScript
+K.BIRD_ANIM    = 0x0B           -- .AnimPtr (16 bits): != 0 = tem animacao (e sprite)
 local BIRD_SPRX, BIRD_SPRY = 0x14, 0x18
 local BIRD_XVEL, BIRD_YVEL = 0x1C, 0x20
 local MAP_W_PX, MAP_H_PX   = 1536, 1024   -- C2Scene_WrapTaskPos
-local BIRD_MIN_SLACK = 6            -- px de folga antes de copiar (atraso do arquivo)
+K.BIRD_MIN_SLACK = 6            -- px de folga antes de copiar (atraso do arquivo)
 
 local function s16(v) if v >= 0x8000 then return v - 0x10000 end return v end
 
 local function isBirdTask(rec)
-  if u16(rec) ~= BIRD_HANDLER then return false end
-  if u16(rec + BIRD_ANIM) == 0 then return false end
+  if u16(rec) ~= K.BIRD_HANDLER then return false end
+  if u16(rec + K.BIRD_ANIM) == 0 then return false end
   return u16(rec + 0x1A) ~= 0 or u16(rec + 0x1C) ~= 0
       or u16(rec + 0x1E) ~= 0 or u16(rec + 0x20) ~= 0
 end
@@ -856,7 +862,7 @@ local function dumpSpriteTasks()
   for i = 0, W.TCOUNT - 1 do
     local rec = W.TASKS + i * W.TSIZE
     local h = u16(rec)
-    if h ~= 0 and u16(rec + BIRD_ANIM) ~= 0 and #t < 16 then
+    if h ~= 0 and u16(rec + K.BIRD_ANIM) ~= 0 and #t < 16 then
       t[#t + 1] = string.format("%d:%04X", i, h)
     end
   end
@@ -873,14 +879,14 @@ local function writeBirds(n, loc)
   local list = findBirdTasks()
   local parts = {}
   for k = 1, #list do parts[k] = recToHex(list[k]) end
-  local f = io.open(DIR .. "/state_w_" .. ROLE .. "_birds.txt", "w")
+  local f = io.open(K.DIR .. "/state_w_" .. K.ROLE .. "_birds.txt", "w")
   if not f then return end
   f:write(string.format("%d|%d|%s|END", n, loc, table.concat(parts, ";")))
   f:close()
 end
 
 local function readBirds(role)
-  local f = io.open(DIR .. "/state_w_" .. role .. "_birds.txt", "r")
+  local f = io.open(K.DIR .. "/state_w_" .. role .. "_birds.txt", "r")
   if not f then return nil end
   local line = f:read("*l")
   f:close()
@@ -904,7 +910,7 @@ local function wrapDelta(a, b, size)      -- a - b no mapa que da a volta, em [-
 end
 
 local function syncBirds(wp)
-  local b = readBirds(PEER)
+  local b = readBirds(K.PEER)
   if not b or not wp then return "" end
   if b.loc ~= wp.loc or math.abs(b.seq - wp.seq) > 8 then return "" end  -- arquivo velho
   local mine = findBirdTasks()
@@ -914,7 +920,7 @@ local function syncBirds(wp)
     local dx = wrapDelta(s16(hexWord(hx, BIRD_SPRX)), s16(u16(rec + BIRD_SPRX)), MAP_W_PX)
     local dy = wrapDelta(s16(hexWord(hx, BIRD_SPRY)), s16(u16(rec + BIRD_SPRY)), MAP_H_PX)
     local speed = math.abs(s16(hexWord(hx, BIRD_XVEL))) + math.abs(s16(hexWord(hx, BIRD_YVEL)))
-    local slack = BIRD_MIN_SLACK + 3 * speed
+    local slack = K.BIRD_MIN_SLACK + 3 * speed
     if math.abs(dx) > slack or math.abs(dy) > slack then
       for i = 0, W.TSIZE - 1 do w8(rec + i, hexByte(hx, i)) end
     end
@@ -944,15 +950,15 @@ end
 -- durante o lockstep nenhum gancho/escrita deste script mexe na memoria do jogo.
 -- Um checksum da WRAM e trocado a cada DIGEST_EVERY frames: se divergir, o
 -- lockstep e abortado (cada janela segue com a propria copia da batalha).
-local NEAR_DIST       = NEAR_TILES * 0x100  -- posicao: 256 unidades por tile (16 px)
-local LOCK_DELAY      = 3        -- frames de atraso nos botoes (3 = 50 ms)
-local LOCK_WAIT_S     = 4.0      -- tempo maximo esperando o outro frame (s)
-local LOCK_WAIT_ITER  = 400000   -- ... e em tentativas (caso o relogio nao exista)
-local JOINT_ACK_S     = 3.0      -- tempo esperando o outro aceitar o pedido
-local JOINT_ACK_ITER  = 300000
-local DIGEST_EVERY    = 60
-local RELEASE_OK      = 45       -- frames seguidos com o campo livre para soltar o lockstep
-local RELEASE_MAXWAIT = 3600     -- ... ou no maximo 60 s depois do fim da batalha
+K.NEAR_DIST       = K.NEAR_TILES * 0x100  -- posicao: 256 unidades por tile (16 px)
+K.LOCK_DELAY      = 3        -- frames de atraso nos botoes (3 = 50 ms)
+K.LOCK_WAIT_S     = 4.0      -- tempo maximo esperando o outro frame (s)
+K.LOCK_WAIT_ITER  = 400000   -- ... e em tentativas (caso o relogio nao exista)
+K.JOINT_ACK_S     = 3.0      -- tempo esperando o outro aceitar o pedido
+K.JOINT_ACK_ITER  = 300000
+K.DIGEST_EVERY    = 60
+K.RELEASE_OK      = 45       -- frames seguidos com o campo livre para soltar o lockstep
+K.RELEASE_MAXWAIT = 3600     -- ... ou no maximo 60 s depois do fim da batalha
 
 local battleRunning = false      -- entre $C1:0000 e $C1:0006
 local lock = nil                 -- sessao de lockstep (nil = janelas independentes)
@@ -972,10 +978,10 @@ local soloSaved = nil     -- { slot2, slot3 } originais enquanto a batalha solo 
 
 -- Ligado por padrao. Para desligar (so por sua conta): COOP_SOLO_HIDE = false no cabecalho.
 -- $80 e o valor de "slot vazio" que o proprio jogo grava na party ($7E:2980..2982).
-local SOLO_HIDE = (COOP_SOLO_HIDE ~= false)
+K.SOLO_HIDE = (COOP_SOLO_HIDE ~= false)
 
 local function soloHidePartner()
-  if not SOLO_HIDE then return end
+  if not K.SOLO_HIDE then return end
   if soloSaved then return end
   soloSaved = { u8(A.PARTY + 1), u8(A.PARTY + 2) }
   if soloSaved[1] < 0x80 then w8(A.PARTY + 1, 0x80) end
@@ -989,12 +995,32 @@ local function soloRestorePartner()
   soloSaved = nil
 end
 
+-- O Mesen 2 so deixa criar/carregar savestate dentro de um callback de execucao.
+-- Registra um callback, roda fn() uma unica vez e remove.
+local function runInExec(fn)
+  local ref, done = nil, false
+  local function cb()
+    if done then return end
+    done = true
+    pcall(emu.removeMemoryCallback, ref, emu.callbackType.exec,
+          0x000000, 0xFFFFFF, emu.cpuType.snes)
+    fn()
+  end
+  local ok, r = pcall(emu.addMemoryCallback, cb, emu.callbackType.exec,
+                      0x000000, 0xFFFFFF, emu.cpuType.snes)
+  if ok then ref = r else done = true; pcall(fn) end
+end
+
 local function clock()
   if os and os.clock then return os.clock() end
   return 0
 end
 
+-- O Mesen 2 aborta o script se um callback passar de ~1 s ("Maximum execution time"):
+-- nenhuma espera pode durar mais que K.MAX_WAIT_S (se estourar, o recurso so se desfaz).
+K.MAX_WAIT_S = tonumber(COOP_MAX_WAIT) or 0.45
 local function newWait(seconds, maxIter)
+  if seconds > K.MAX_WAIT_S then seconds = K.MAX_WAIT_S end
   return { t0 = clock(), s = seconds, n = 0, max = maxIter }
 end
 local function waitExpired(w)
@@ -1003,40 +1029,40 @@ local function waitExpired(w)
 end
 
 -- ---- botoes <-> inteiro (12 bits). Sem operadores de bit (funciona em qualquer Lua)
-local PAD_KEYS = { "up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "select", "start" }
-local PAD_BIT = {}
+K.PAD_KEYS = { "up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "select", "start" }
+K.PAD_BIT = {}
 do
   local pw = 1
-  for i = 1, #PAD_KEYS do PAD_BIT[i] = pw; pw = pw * 2 end
+  for i = 1, #K.PAD_KEYS do K.PAD_BIT[i] = pw; pw = pw * 2 end
 end
-local function hasBit(v, i) return (v // PAD_BIT[i]) % 2 == 1 end
+local function hasBit(v, i) return (v // K.PAD_BIT[i]) % 2 == 1 end
 
 local function padToBits(t)
   local v = 0
   if type(t) ~= "table" then return 0 end
-  for i, k in ipairs(PAD_KEYS) do
-    if t[k] then v = v + PAD_BIT[i] end
+  for i, k in ipairs(K.PAD_KEYS) do
+    if t[k] then v = v + K.PAD_BIT[i] end
   end
   return v
 end
 
 local function bitsToPad(v)
   local t = {}
-  for i, k in ipairs(PAD_KEYS) do t[k] = hasBit(v, i) end
+  for i, k in ipairs(K.PAD_KEYS) do t[k] = hasBit(v, i) end
   return t
 end
 
 local function bitsOr(a, b)
   local r = 0
-  for i = 1, #PAD_KEYS do
-    if hasBit(a, i) or hasBit(b, i) then r = r + PAD_BIT[i] end
+  for i = 1, #K.PAD_KEYS do
+    if hasBit(a, i) or hasBit(b, i) then r = r + K.PAD_BIT[i] end
   end
   return r
 end
 
 local function sanitize(v)      -- direcoes opostas juntas se anulam
-  if hasBit(v, 3) and hasBit(v, 4) then v = v - PAD_BIT[3] - PAD_BIT[4] end
-  if hasBit(v, 1) and hasBit(v, 2) then v = v - PAD_BIT[1] - PAD_BIT[2] end
+  if hasBit(v, 3) and hasBit(v, 4) then v = v - K.PAD_BIT[3] - K.PAD_BIT[4] end
+  if hasBit(v, 1) and hasBit(v, 2) then v = v - K.PAD_BIT[1] - K.PAD_BIT[2] end
   return v
 end
 
@@ -1047,9 +1073,250 @@ local function readPadBits()
   return 0
 end
 
+-- ================================================================ ASSISTIR (v14)
+-- Do boot ate o jogo detectar o 2o personagem (coopStarted), o P2 so ASSISTE o P1:
+--   * no poll SPEC_S0 o P1 grava um savestate (spec_state_p1.bin) e fica parado ate
+--     o P2 carregar (spec_ack_p2.txt): os dois partem do MESMO ponto (inclusive o save);
+--   * depois o P1 publica os botoes de cada poll (spec_in_p1.txt, janela das ultimas
+--     SPEC_WIN) e o P2 reproduz esses botoes (emulador deterministico), com ~SPEC_BUF
+--     frames de folga. Se o botao ainda nao chegou, o P2 espera.
+--   * o P2 tambem chega a "campo com 2 personagens" no mesmo frame que o P1; ai cada
+--     um passa a jogar por conta propria e o coop normal comeca.
+-- COOP_SPECTATE = false desliga (cada um joga o proprio jogo desde o titulo).
+-- (O Lua aceita no maximo 200 variaveis locais por bloco: o modulo fica dentro de um
+-- do...end e so Spec/specPoll aparecem no escopo principal.)
+local Spec = { k = 0, phase = (COOP_SPECTATE ~= false) and "boot" or "off", note = "",
+               base = 0, k0 = 0, cache = {}, last = 0, bits = {}, gate = 0,
+               buffered = false, miss = 0, missed = {}, desync = false,
+               loading = false, since = 0 }
+do
+local SPEC_S0  = 120      -- poll em que o estado inicial e gravado (~2 s de boot)
+local SPEC_BUF = 30       -- folga do P2 (frames)
+local SPEC_WIN = 240      -- botoes recentes mantidos no arquivo
+local SPEC_GIVEUP_S = 180 -- tempo real maximo esperando o outro lado no inicio (s)
+local SPEC_MAXMISS = 8    -- polls seguidos sem o botao do P1 antes de desistir
+local SPEC_ITER = 200000  -- limite de tentativas por espera (caso o relogio nao exista)
+local SPEC_ZERO = bitsToPad(0)
+
+-- IMPORTANTE: o Mesen 2 mata o script se UM callback passar de ~1 s ("Maximum execution
+-- time"). Por isso nenhuma espera aqui passa de K.MAX_WAIT_S: se o outro lado ainda nao
+-- respondeu, o poll devolve o controle ao jogo e a espera continua no poll seguinte.
+local function specBudget() return newWait(K.MAX_WAIT_S, SPEC_ITER) end
+
+local function specNow() return (os and os.time) and os.time() or 0 end
+
+local function specWrite(name, str)
+  local f = io.open(K.DIR .. "/" .. name, "w")
+  if not f then return false end
+  f:write(str); f:close()
+  return true
+end
+
+local function specRead(name, mode)
+  local f = io.open(K.DIR .. "/" .. name, mode or "r")
+  if not f then return nil end
+  local d = f:read("*a"); f:close()
+  return d
+end
+
+-- P1: publica os botoes recentes. "base" = tudo ate esse frame e implicitamente zero
+-- (o P1 fica sem botoes enquanto espera o P2 carregar o estado).
+local function specPublish(k)
+  local parts = {}
+  for i = math.max(Spec.base + 1, k - SPEC_WIN + 1), k do
+    parts[#parts + 1] = string.format("%d:%d", i, Spec.bits[i] or 0)
+  end
+  specWrite("spec_in_p1.txt", string.format("%d|%d|%s|END", Spec.base, k, table.concat(parts, ";")))
+  Spec.bits[k - SPEC_WIN - 5] = nil
+end
+
+-- P2: le os botoes publicados (so reanalisa se chegou algo novo)
+local function specPull()
+  local d = specRead("spec_in_p1.txt")
+  if not d then return end
+  local b, kk = d:match("^(%-?%d+)|(%-?%d+)|")
+  if not kk or tonumber(kk) <= Spec.last then return end
+  local ring = d:match("^%-?%d+|%-?%d+|([^|]*)|END")
+  if not ring then return end
+  Spec.last = tonumber(kk)
+  if tonumber(b) > Spec.gate then Spec.gate = tonumber(b) end
+  for idx, bits in ring:gmatch("(%d+):(%d+)") do
+    idx, bits = tonumber(idx), tonumber(bits)
+    Spec.cache[idx] = bits
+    if bits ~= 0 and Spec.missed[idx] then Spec.desync = true end  -- eu tinha assumido "nada apertado"
+  end
+end
+
+-- true se o botao do frame k ja e conhecido (ou e implicitamente zero)
+local function specWaitFor(k)
+  local w = specBudget()
+  while true do
+    if Spec.cache[k] ~= nil or k <= Spec.gate then return true end
+    specPull()
+    if Spec.cache[k] ~= nil or k <= Spec.gate then return true end
+    if waitExpired(w) then return false end
+  end
+end
+
+-- folga inicial do P2: so comeca a consumir quando o P1 ja esta SPEC_BUF frames a frente
+local function specPrebuffer(k)
+  local w = specBudget()
+  while Spec.last < k + SPEC_BUF do
+    specPull()
+    if waitExpired(w) then break end
+  end
+  Spec.buffered = true
+end
+
+-- P1: grava o estado inicial (so isso; a espera pelo P2 acontece nos polls seguintes)
+local function specSyncP1(k)
+  runInExec(function()
+    local ok, data = pcall(emu.createSavestate)
+    if not ok or type(data) ~= "string" or #data == 0 then
+      Spec.phase, Spec.note = "off", "modo assistir: nao consegui gravar o estado"
+      return
+    end
+    local f = io.open(K.DIR .. "/spec_state_p1.bin", "wb")
+    if not f then
+      Spec.phase, Spec.note = "off", "modo assistir: nao gravou spec_state_p1.bin"
+      return
+    end
+    f:write(data); f:close()
+    specWrite("spec_hello_p1.txt", string.format("%d|%d|END", k, #data))
+    emu.log("coop: estado inicial gravado (" .. #data .. " bytes) no poll " .. k)
+    Spec.k0, Spec.base, Spec.since = k, k, specNow()
+    Spec.phase, Spec.note = "gate", "esperando o P2 carregar o estado..."
+  end)
+end
+
+-- P2: procura o estado do P1 (espera limitada); devolve base, dados
+local function specFindState()
+  local w = specBudget()
+  while true do
+    local h = specRead("spec_hello_p1.txt")
+    Spec.diag = "nada do P1 chegou ainda"
+    if h then
+      local b, l = h:match("^(%-?%d+)|(%-?%d+)|END")
+      if b then
+        local d = specRead("spec_state_p1.bin", "rb")
+        Spec.diag = "estado " .. (d and #d or 0) .. "/" .. l .. " bytes"
+        if d and #d == tonumber(l) then return tonumber(b), d end
+      else
+        Spec.diag = "hello do P1 invalido"
+      end
+    end
+    if waitExpired(w) then return nil end
+  end
+end
+
+local function specLoadP2(base, data)
+  runInExec(function()
+    local ok, err = pcall(emu.loadSavestate, data)
+    if not ok then
+      Spec.phase, Spec.note = "off", "falha ao carregar o estado: " .. tostring(err)
+      return
+    end
+    Spec.k, Spec.base, Spec.gate = base, base, base
+    specWrite("spec_ack_p2.txt", string.format("%d|END", base))
+    emu.log("coop: estado do P1 carregado (poll " .. base .. ")")
+    Spec.phase, Spec.note = "run", "assistindo o P1 (a tela e dele)"
+  end)
+end
+
+specPoll = function()
+  if coopStarted or Spec.phase == "off" then return false end
+  Spec.k = Spec.k + 1
+  local k = Spec.k
+
+  if Spec.phase == "boot" or Spec.phase == "sync" then
+    pcall(emu.setInput, SPEC_ZERO, 0, 0)        -- ninguem aperta nada no boot
+    if Spec.phase == "boot" and k >= SPEC_S0 then
+      Spec.phase, Spec.since = "sync", specNow()
+      if K.ROLE == "p1" then specSyncP1(k) end
+    elseif Spec.phase == "sync" and K.ROLE == "p2" and not Spec.loading then
+      local base, data = specFindState()
+      if base then
+        Spec.loading = true
+        specLoadP2(base, data)
+      elseif specNow() - Spec.since > SPEC_GIVEUP_S then
+        emu.log("coop: P2 desistiu do modo assistir: " .. tostring(Spec.diag))
+        Spec.phase, Spec.note = "off", "nao recebi o estado do P1 (jogo livre)"
+        return false
+      end
+    end
+    return true
+  end
+
+  if Spec.phase == "gate" then                  -- so o P1: espera o P2 confirmar
+    local w, acked = specBudget(), false
+    while true do
+      local a = specRead("spec_ack_p2.txt")
+      if a and a:match("^(%-?%d+)|END") == tostring(Spec.k0) then acked = true; break end
+      if waitExpired(w) then break end
+    end
+    if acked then
+      Spec.phase, Spec.note = "run", "o P2 esta assistindo a sua tela"
+    else
+      if specNow() - Spec.since > SPEC_GIVEUP_S then
+        Spec.phase, Spec.note = "off", "P2 nao respondeu: sem modo assistir"
+        return false
+      end
+      pcall(emu.setInput, SPEC_ZERO, 0, 0)      -- parado: o P2 ainda esta carregando
+      Spec.base = k                             -- esses frames sao "zero" para o P2
+      specPublish(k)
+      return true
+    end
+  end
+
+  if Spec.phase == "run" then
+    if K.ROLE == "p1" then
+      Spec.bits[k] = readPadBits()              -- o que o jogo recebe de verdade
+      specPublish(k)
+      return false                              -- o P1 joga normalmente
+    end
+    if Spec.desync then
+      Spec.phase, Spec.note = "off", "dessincronizei do P1 (jogo livre)"
+      return false
+    end
+    specPull()
+    if k > Spec.gate and not Spec.buffered then specPrebuffer(k) end
+    if specWaitFor(k) then
+      Spec.miss = 0
+    else
+      Spec.miss = Spec.miss + 1
+      Spec.missed[k] = true
+      if Spec.miss >= SPEC_MAXMISS then
+        Spec.phase, Spec.note = "off", "perdi o sinal do P1 (jogo livre)"
+        return false
+      end
+    end
+    local bits = Spec.cache[k] or 0
+    Spec.cache[k - 2] = nil
+    Spec.missed[k - 600] = nil
+    pcall(emu.setInput, bitsToPad(bits), 0, 0)  -- os botoes do P1 no lugar dos do P2
+    return true
+  end
+  return false
+end
+
+function Spec.banner()
+  if Spec.phase == "boot" then return "preparando (nao aperte nada)" end
+  if Spec.phase == "sync" then
+    return "sincronizando o estado inicial... " .. (Spec.diag and ("(" .. Spec.diag .. ")") or "")
+  end
+  if Spec.phase == "gate" then
+    local t = specNow() - Spec.since
+    return Spec.note .. " " .. t .. "s (sem resposta do P2)"
+  end
+  if Spec.phase == "run" then return Spec.note end
+  if Spec.note ~= "" then return Spec.note end
+  return "aguardando campo com 2 personagens"
+end
+end   -- fim do bloco ASSISTIR
+
 -- ---- arquivos de troca
 local function readReq()
-  local f = io.open(DIR .. "/joint_req_" .. PEER .. ".txt", "r")
+  local f = io.open(K.DIR .. "/joint_req_" .. K.PEER .. ".txt", "r")
   if not f then return nil end
   local line = f:read("*l"); f:close()
   if not line then return nil end
@@ -1061,7 +1328,7 @@ local function readReq()
 end
 
 local function writeReq(id, role, loc, x, y, m2)
-  local f = io.open(DIR .. "/joint_req_" .. ROLE .. ".txt", "w")
+  local f = io.open(K.DIR .. "/joint_req_" .. K.ROLE .. ".txt", "w")
   if not f then return false end
   f:write(string.format("%s|%s|%d|%d|%d|%d|END", id, role, loc, x, y, m2))
   f:close()
@@ -1069,14 +1336,14 @@ local function writeReq(id, role, loc, x, y, m2)
 end
 
 local function writeAck(id, v)
-  local f = io.open(DIR .. "/joint_ack_" .. PEER .. ".txt", "w")
+  local f = io.open(K.DIR .. "/joint_ack_" .. K.PEER .. ".txt", "w")
   if not f then return end
   f:write(string.format("%s|%d|END", id, v))
   f:close()
 end
 
 local function readAck(id)
-  local f = io.open(DIR .. "/joint_ack_" .. ROLE .. ".txt", "r")
+  local f = io.open(K.DIR .. "/joint_ack_" .. K.ROLE .. ".txt", "r")
   if not f then return nil end
   local line = f:read("*l"); f:close()
   if not line then return nil end
@@ -1090,7 +1357,7 @@ local function newLock(id, host)
   local L = { id = id, host = host, guest = (host == "p1") and "p2" or "p1",
               k = 0, mine = {}, ring = {}, myChk = {}, peerChk = {}, chkOut = {},
               ended = false, endedAt = 0, okFrames = 0 }
-  for i = 0, LOCK_DELAY - 1 do L.mine[i] = 0 end
+  for i = 0, K.LOCK_DELAY - 1 do L.mine[i] = 0 end
   return L
 end
 
@@ -1102,10 +1369,10 @@ local function lockEnd(why, warn)
   autoReset(); autoTries = 0
 end
 
-local function lockPath(role) return DIR .. "/lock_" .. role .. ".txt" end
+local function lockPath(role) return K.DIR .. "/lock_" .. role .. ".txt" end
 
 local function writeLockOut(L, k)
-  local f = io.open(lockPath(ROLE), "w")
+  local f = io.open(lockPath(K.ROLE), "w")
   if not f then return end
   f:write(string.format("%s|%d|%s|%s|END", L.id, k,
     table.concat(L.ring, ";"), table.concat(L.chkOut, ";")))
@@ -1113,7 +1380,7 @@ local function writeLockOut(L, k)
 end
 
 local function readLockIn(L)
-  local f = io.open(lockPath(PEER), "r")
+  local f = io.open(lockPath(K.PEER), "r")
   if not f then return nil end
   local line = f:read("*l"); f:close()
   if not line or line:sub(-4) ~= "|END" then return nil end
@@ -1134,7 +1401,7 @@ local function digest()
 end
 
 local function waitPeerPad(L, k)
-  local w = newWait(LOCK_WAIT_S, LOCK_WAIT_ITER)
+  local w = newWait(K.LOCK_WAIT_S, K.LOCK_WAIT_ITER)
   while true do
     local e = readLockIn(L)
     if e then
@@ -1153,15 +1420,15 @@ function A.slotOwner(L, slot)
 end
 
 function A.stripLR(v)
-  if hasBit(v, 3) then v = v - PAD_BIT[3] end
-  if hasBit(v, 4) then v = v - PAD_BIT[4] end
+  if hasBit(v, 3) then v = v - K.PAD_BIT[3] end
+  if hasBit(v, 4) then v = v - K.PAD_BIT[4] end
   return v
 end
 
 function A.onlyLR(v)
   local r = 0
-  if hasBit(v, 3) then r = r + PAD_BIT[3] end
-  if hasBit(v, 4) then r = r + PAD_BIT[4] end
+  if hasBit(v, 3) then r = r + K.PAD_BIT[3] end
+  if hasBit(v, 4) then r = r + K.PAD_BIT[4] end
   return r
 end
 
@@ -1178,7 +1445,7 @@ end
 -- Usa o roster (o que o jogo realmente mostra), nao so o ActivePc, que atualiza depois.
 function A.menuState()
   if not battleRunning then return -1, false end
-  local a = u8(BM_ACTIVE_PC)
+  local a = u8(K.BM_ACTIVE_PC)
   if u8(A.BM_SUBMENU) ~= 0 or u8(A.BM_TARGETSEL) ~= 0 then
     if a < 3 then return a, false end    -- tecnica/item/alvo: continua com quem abriu
     return -1, false
@@ -1224,7 +1491,7 @@ lockPoll = function()
   if L.ended then
     local free = (u8(A.CONTROL) == 1) and ((u8(A.SCENE_FLAGS) % 2) == 0)
     if free then L.okFrames = L.okFrames + 1 else L.okFrames = 0 end
-    if L.okFrames >= RELEASE_OK or (k - L.endedAt) >= RELEASE_MAXWAIT then
+    if L.okFrames >= K.RELEASE_OK or (k - L.endedAt) >= K.RELEASE_MAXWAIT then
       lockEnd("batalha em dupla terminou", false)
       return false
     end
@@ -1232,10 +1499,10 @@ lockPoll = function()
 
   -- 2) publica o meu botao para o frame k + LOCK_DELAY
   local mineBits = readPadBits()
-  L.mine[k + LOCK_DELAY] = mineBits
-  L.ring[#L.ring + 1] = string.format("%d:%d", k + LOCK_DELAY, mineBits)
+  L.mine[k + K.LOCK_DELAY] = mineBits
+  L.ring[#L.ring + 1] = string.format("%d:%d", k + K.LOCK_DELAY, mineBits)
   if #L.ring > 16 then table.remove(L.ring, 1) end
-  if k == 2 or (k > 0 and k % DIGEST_EVERY == 0) then
+  if k == 2 or (k > 0 and k % K.DIGEST_EVERY == 0) then
     L.myChk[k] = digest()
     L.chkOut[#L.chkOut + 1] = string.format("%d:%d", k, L.myChk[k])
     if #L.chkOut > 4 then table.remove(L.chkOut, 1) end
@@ -1246,7 +1513,7 @@ lockPoll = function()
   local m = L.mine[k] or 0
   L.mine[k] = nil
   local p = 0
-  if k >= LOCK_DELAY then
+  if k >= K.LOCK_DELAY then
     p = waitPeerPad(L, k)
     if p == nil then
       lockEnd("o outro jogador parou de responder", true)
@@ -1269,8 +1536,8 @@ lockPoll = function()
   end
 
   -- 5) os dois lados aplicam os mesmos botoes
-  local b1 = (ROLE == "p1") and m or p
-  local b2 = (ROLE == "p2") and m or p
+  local b1 = (K.ROLE == "p1") and m or p
+  local b2 = (K.ROLE == "p2") and m or p
   pcall(emu.setInput, bitsToPad(routePads(L, b1, b2)), 0, 0)
   L.k = k + 1
   return true
@@ -1278,12 +1545,12 @@ end
 
 local function lockDraw()
   local L = lock
-  local mySlot = (ROLE == L.host) and 1 or 2
-  text(2, string.format("coop %s | BATALHA EM DUPLA (voce = personagem %d)  frame %d", ROLE, mySlot, L.k))
+  local mySlot = (K.ROLE == L.host) and 1 or 2
+  text(2, string.format("coop %s | BATALHA EM DUPLA (voce = personagem %d)  frame %d", K.ROLE, mySlot, L.k))
   local sl = A.menuState()
   local who = "-"
   if sl >= 0 then
-    who = ((A.slotOwner(L, sl) == ROLE) and "SUA vez" or "vez do parceiro") .. " (slot " .. sl .. ")"
+    who = ((A.slotOwner(L, sl) == K.ROLE) and "SUA vez" or "vez do parceiro") .. " (slot " .. sl .. ")"
   end
   text(14, "menu: " .. who)
   if L.ended then text(26, "fim da batalha...") end
@@ -1291,8 +1558,8 @@ end
 
 -- ---- decisao: perto ou longe?
 local function jointCandidate()
-  if not JOINT_ON then return false, "desligada" end
-  if not IO_OK then return false, "I/O indisponivel" end
+  if not K.JOINT_ON then return false, "desligada" end
+  if not K.IO_OK then return false, "I/O indisponivel" end
   local loc = u16(A.LOC_ID)
   if loc >= 0x01F0 then return false, "fora do campo" end
   local off1 = u8(A.SLOT_LEADER)
@@ -1306,14 +1573,14 @@ local function jointCandidate()
   if p.leader ~= u8(A.PARTY + 1) then return false, "party diferente" end
   local dx = math.abs(p.x - u16(A.POS_X + off1))
   local dy = math.abs(p.y - u16(A.POS_Y + off1))
-  if math.max(dx, dy) > NEAR_DIST then
+  if math.max(dx, dy) > K.NEAR_DIST then
     return false, string.format("outro jogador longe (%d tiles)", math.floor(math.max(dx, dy) / 0x100))
   end
   return true
 end
 
 local function publishBusy()
-  if not IO_OK then return end
+  if not K.IO_OK then return end
   local off1 = u8(A.SLOT_LEADER)
   seq = seq + 1
   local t = { seq = seq, loc = u16(A.LOC_ID), x = 0, y = 0, facing = 0, row = 0, col = 0,
@@ -1337,7 +1604,7 @@ local function tryStartJoint()
     jointNote = "batalha SOLO: nao consegui gravar o estado"
     return false
   end
-  local f = io.open(DIR .. "/joint_state_" .. ROLE .. ".bin", "wb")
+  local f = io.open(K.DIR .. "/joint_state_" .. K.ROLE .. ".bin", "wb")
   if not f then
     jointNote = "batalha SOLO: nao gravou joint_state_<jogador>.bin"
     return false
@@ -1345,16 +1612,16 @@ local function tryStartJoint()
   f:write(data); f:close()
 
   jointSeq = jointSeq + 1
-  local id = string.format("%s%d_%d", ROLE, jointSeq, math.floor(clock() * 1000))
+  local id = string.format("%s%d_%d", K.ROLE, jointSeq, math.floor(clock() * 1000))
   local off1 = u8(A.SLOT_LEADER)
-  if not writeReq(id, ROLE, u16(A.LOC_ID), u16(A.POS_X + off1), u16(A.POS_Y + off1),
+  if not writeReq(id, K.ROLE, u16(A.LOC_ID), u16(A.POS_X + off1), u16(A.POS_Y + off1),
                   u8(A.PARTY + 1)) then
     jointNote = "batalha SOLO: nao gravou joint_req_<jogador>.txt"
     return false
   end
 
   -- espera o outro carregar (o emulador fica parado aqui por uma fracao de segundo)
-  local w = newWait(JOINT_ACK_S, JOINT_ACK_ITER)
+  local w = newWait(K.JOINT_ACK_S, K.JOINT_ACK_ITER)
   local ack = nil
   while true do
     ack = readAck(id)
@@ -1362,7 +1629,7 @@ local function tryStartJoint()
     if waitExpired(w) then break end
   end
   if ack == 1 then
-    lock = newLock(id, ROLE)
+    lock = newLock(id, K.ROLE)
     autoReset(); autoTries = 0
     jointNote = "batalha EM DUPLA"
     emu.log("coop: batalha em dupla iniciada, id " .. id)
@@ -1401,9 +1668,9 @@ end
 
 -- Lado "convidado": ve o pedido do outro, confere se esta perto e carrega o estado.
 local function jointPoll()
-  if lock or battleRunning or not JOINT_ON then return end
+  if lock or battleRunning or not K.JOINT_ON then return end
   local req = readReq()
-  if (not req) or req.id == lastJointId or req.role ~= PEER then return end
+  if (not req) or req.id == lastJointId or req.role ~= K.PEER then return end
   lastJointId = req.id
 
   local loc = u16(A.LOC_ID)
@@ -1418,7 +1685,7 @@ local function jointPoll()
   else
     local dx = math.abs(u16(A.POS_X + off1) - req.x)
     local dy = math.abs(u16(A.POS_Y + off1) - req.y)
-    if math.max(dx, dy) > NEAR_DIST + 0x200 then why = "longe" end
+    if math.max(dx, dy) > K.NEAR_DIST + 0x200 then why = "longe" end
   end
   if why then
     emu.log("coop: recusei a batalha em dupla (" .. why .. ")")
@@ -1433,8 +1700,8 @@ local function jointPoll()
     -- revalida: o pedido pode ter sido cancelado enquanto esperavamos o callback
     local r = readReq()
     local data = nil
-    if r and r.id == id and r.role == PEER then
-      local fh = io.open(DIR .. "/joint_state_" .. PEER .. ".bin", "rb")
+    if r and r.id == id and r.role == K.PEER then
+      local fh = io.open(K.DIR .. "/joint_state_" .. K.PEER .. ".bin", "rb")
       if fh then data = fh:read("*a"); fh:close() end
     end
     if not data or #data == 0 then writeAck(id, 0); return end
@@ -1444,7 +1711,7 @@ local function jointPoll()
       writeAck(id, 0)
       return
     end
-    lock = newLock(id, PEER)
+    lock = newLock(id, K.PEER)
     battleRunning = true               -- o estado foi gravado no instante em que a batalha comecava
     restoreLeader = true               -- depois da batalha, devolve a minha party (lider)
     autoReset(); autoTries = 0
@@ -1467,7 +1734,7 @@ end
 -- ou sumiu (arquivo parado 3 s). Uma saida DIFERENTE nao libera: os dois ficam no menu e cada um
 -- pode voltar com B. No mapa-mundi o pedido e o modo 3 do bank $C2 (A numa entrada), seguro por
 -- G.onWorld; o campo segue o fade do Field_SceneChangeTick (G.onTick).
-function G.path(role) return DIR .. "/gate_" .. role .. ".txt" end
+function G.path(role) return K.DIR .. "/gate_" .. role .. ".txt" end
 
 function G.where(loc)
   if lock or battleRunning then return 2 end            -- batalha
@@ -1476,7 +1743,7 @@ function G.where(loc)
 end
 
 function G.publish(loc)
-  local f = io.open(G.path(ROLE), "w")
+  local f = io.open(G.path(K.ROLE), "w")
   if not f then return end
   f:write(string.format("%d|%d|%d|%d|%d|%d|%d|END", G.id, G.on and 1 or 0, G.dest,
     u8(A.PARTY), G.where(loc), frame, loc))
@@ -1484,7 +1751,7 @@ function G.publish(loc)
 end
 
 function G.readPeer()
-  local f = io.open(G.path(PEER), "r")
+  local f = io.open(G.path(K.PEER), "r")
   if not f then return nil end
   local line = f:read("*l")
   f:close()
@@ -1666,7 +1933,7 @@ function G.draw()
   G.rect(x0 + 1, y0 + 1, W_ - 2, H_ - 2, 0x6878C8, false)
 
   -- titulo
-  local me = (ROLE == "p1") and 1 or 2
+  local me = (K.ROLE == "p1") and 1 or 2
   local other = 3 - me
   local title = "AGUARDANDO JOGADOR " .. other
   G.str(x0 + (W_ - #title * 6) // 2, y0 + 6, title, 0xFFFFFF)
@@ -1763,7 +2030,7 @@ local function worldFrame(fr, loc, settled)
       x = u16(lead + W.SPRX), y = u16(lead + W.SPRY),
       fp = wLeadFp, fb = wLeadFb,
       leader = leaderId, m2 = m2Id, mode = mode,
-      idle = (u8(W.IDLE) >= IDLE_AT) and 1 or 0,
+      idle = (u8(W.IDLE) >= K.IDLE_AT) and 1 or 0,
       dh = dh, dv = dv,
       drift = drift and u16(drift + W.VAR22) or -1,
       wave = wave and u16(wave + W.VAR22) or -1,
@@ -1834,7 +2101,7 @@ local function worldFrame(fr, loc, settled)
   wApply = { rec = m1, x = wDispX, y = wDispY, fp = fp, fb = fb }
   -- nuvem/passaros: segue quem chegou DEPOIS no mapa-mundi; quem ja estava la nao e tocado
   local wh = worldHost(wPeer.enter)
-  if wh ~= ROLE then
+  if wh ~= K.ROLE then
     tag = tag .. syncClouds(wPeer) .. syncBirds(wPeer)
   else
     tag = tag .. " (referencia)"
@@ -1858,7 +2125,7 @@ local function onFrame()
   -- seguranca: so depois que o campo voltou (a flag de batalha pedida so cai la)
   if soloSaved and not battleRunning and (u8(A.SCENE_FLAGS) % 2) == 0 then soloRestorePartner() end
 
-  if not IO_OK then
+  if not K.IO_OK then
     text(2, "coop: ative I/O nos scripts")
     return
   end
@@ -1874,7 +2141,13 @@ local function onFrame()
     local ready = loc < 0x01F0 and u8(A.CONTROL) == 1
       and leader < 7 and member2 < 7 and leader ~= member2
       and slot1 < 0x80 and slot2 < 0x80 and slot1 ~= slot2
-    if not ready then return end
+    if not ready then
+      -- aviso de vida: mostra que o script carregou enquanto o jogo ainda esta na
+      -- abertura / titulo / menu (so some quando o coop comeca a sincronizar)
+      text(2, string.format("coop %s | %s", K.ROLE, Spec.banner()))
+      text(14, string.format("loc %03X ctrl %d party %d/%d", loc, u8(A.CONTROL), leader, member2))
+      return
+    end
     coopStarted, coopStartedAt = true, frame
   end
   local settled = (frame - coopStartedAt) > 20
@@ -1913,7 +2186,7 @@ local function onFrame()
     hostRole, lastLoc, lastPeerLoc = nil, nil, nil  -- ao voltar ao campo, reavalia o dono
     if not wEnter and settled then wEnter = nowSec() end
     local st = worldFrame(frame, loc, settled)
-    text(2, string.format("coop %s | mapa-mundi: %s", ROLE, st))
+    text(2, string.format("coop %s | mapa-mundi: %s", K.ROLE, st))
     text(14, string.format("loc %03X modo %d lider %d", loc, u8(W.MODE), leaderId))
     if Chat.draw then Chat.draw() end
     return
@@ -1943,11 +2216,11 @@ local function onFrame()
     if loc ~= lastLoc then
       -- eu troquei de mapa: se o outro ja esta aqui, ele e o dono do cenario
       lastLoc = loc
-      hostRole = (peerLoc == loc) and PEER or nil
+      hostRole = (peerLoc == loc) and K.PEER or nil
     elseif peerLoc == loc and lastPeerLoc ~= loc then
       -- o outro apareceu no mapa onde eu estava: eu sou o dono, a nao ser que
       -- ele ja se declare dono (acontece se eu perdi o sinal dele por um instante)
-      hostRole = hostRole or theirs or ROLE
+      hostRole = hostRole or theirs or K.ROLE
     elseif peerLoc ~= loc then
       hostRole = nil                  -- ele saiu (ou ainda nao chegou)
     end
@@ -1973,12 +2246,12 @@ local function onFrame()
       host = myClaim,
     })
     -- so publica os NPCs quem manda no cenario (ou quem esta sozinho)
-    if NPC_SYNC and host ~= PEER then publishNpcs(loc, seq) end
+    if K.NPC_SYNC and host ~= K.PEER then publishNpcs(loc, seq) end
   end
 
   -- 3) mostra o outro jogador como membro 2 (so no mesmo mapa, em exploracao livre)
   local status = "aguardando o outro jogador"
-  local autoRunning = (ROLE == "p2" or restoreLeader) and pending and autoTries < MAX_TRIES
+  local autoRunning = (K.ROLE == "p2" or restoreLeader) and pending and autoTries < K.MAX_TRIES
                       and (autoPhase > 0)
 
   if not settled then
@@ -1995,7 +2268,7 @@ local function onFrame()
       status = "pausado (cutscene/batalha)"
     elseif off2 >= 0x80 then
       status = "sem membro 2 na party"
-    elseif (ROLE == "p2" or restoreLeader) and peer.leader == leaderId then
+    elseif (K.ROLE == "p2" or restoreLeader) and peer.leader == leaderId then
       -- as duas janelas tem o mesmo lider: o P2 passa o 2o personagem para a frente
       w8(A.PARTY, m2Id)
       w8(A.PARTY + 1, leaderId)
@@ -2004,7 +2277,7 @@ local function onFrame()
       status = "trocando party..."
     elseif pending then
       hideM2 = true
-      if (ROLE == "p2" or restoreLeader) and autoTries < MAX_TRIES then
+      if (K.ROLE == "p2" or restoreLeader) and autoTries < K.MAX_TRIES then
         autoStep(true)
         status = "preparando menu automatico..."
       else
@@ -2019,8 +2292,8 @@ local function onFrame()
       writeObj(off2, peer)   -- vale para a logica; o gancho repete antes de desenhar
       applyPeer = peer
       status = "sincronizado"
-      if NPC_SYNC and host == PEER then
-        local npcs = readNpcs(PEER)
+      if K.NPC_SYNC and host == K.PEER then
+        local npcs = readNpcs(K.PEER)
         if npcs and npcs.loc == loc then
           npcSkip = charSlotSet()
           npcApply = npcs.objs
@@ -2035,7 +2308,7 @@ local function onFrame()
     hideM2 = true                     -- ainda sem sinal do outro jogador
   end
 
-  text(2, string.format("coop %s | %s", ROLE, status))
+  text(2, string.format("coop %s | %s", K.ROLE, status))
   text(14, string.format("loc %03X ctrl %d slots %02X/%02X lider %d dono %s",
     loc, ctrl, off1, off2, leaderId, tostring(host)))
   if jointNote and frame < jointNoteUntil then text(38, jointNote) end
@@ -2046,40 +2319,21 @@ end
 emu.addEventCallback(onFrame, emu.eventType.endFrame)
 emu.addEventCallback(onInputPolled, emu.eventType.inputPolled)
 do
-  local ok1, e1 = pcall(emu.addMemoryCallback, onCalcStart, emu.callbackType.exec,
-                        HOOK_CALC_START, HOOK_CALC_START, emu.cpuType.snes)
-  local ok2, e2 = pcall(emu.addMemoryCallback, onCalcEnd, emu.callbackType.exec,
-                        HOOK_CALC_END, HOOK_CALC_END, emu.cpuType.snes)
-  local ok3, e3 = pcall(emu.addMemoryCallback, onSprAdd, emu.callbackType.exec,
-                        HOOK_SPRADD, HOOK_SPRADD, emu.cpuType.snes)
-  if not ok3 then
-    emu.log("coop: gancho do mapa-mundi falhou: " .. tostring(e3))
-  end
-  local ok4, e4 = pcall(emu.addMemoryCallback, onBattleEnter, emu.callbackType.exec,
-                        HOOK_BATTLE_ENTER, HOOK_BATTLE_ENTER, emu.cpuType.snes)
-  local ok5, e5 = pcall(emu.addMemoryCallback, onBattleExit, emu.callbackType.exec,
-                        HOOK_BATTLE_EXIT, HOOK_BATTLE_EXIT, emu.cpuType.snes)
-  local ok6, e6 = pcall(emu.addMemoryCallback, onBattleBack, emu.callbackType.exec,
-                        HOOK_BATTLE_BACK, HOOK_BATTLE_BACK, emu.cpuType.snes)
-  if not ok6 then
-    emu.log("coop: gancho de retorno da batalha falhou: " .. tostring(e6))
-  end
-  local ok7, e7 = pcall(emu.addMemoryCallback, G.onTick, emu.callbackType.exec,
-                        G.HOOK, G.HOOK, emu.cpuType.snes)
-  if not ok7 then
-    emu.log("coop: gancho do portao de saida falhou: " .. tostring(e7))
-  end
-  local ok8, e8 = pcall(emu.addMemoryCallback, G.onWorld, emu.callbackType.exec,
-                        G.HOOK_WORLD, G.HOOK_WORLD, emu.cpuType.snes)
-  if not ok8 then
-    emu.log("coop: gancho do portao do mapa-mundi falhou: " .. tostring(e8))
-  end
-  if not (ok4 and ok5) then
-    emu.log("coop: ganchos da batalha falharam: " .. tostring(e4) .. " / " .. tostring(e5))
-  end
-  if not (ok1 and ok2) then
-    emu.log("coop: ganchos de desenho falharam: " .. tostring(e1) .. " / " .. tostring(e2))
+  local hooks = {
+    { onCalcStart,   K.HOOK_CALC_START,   "ganchos de desenho" },
+    { onCalcEnd,     K.HOOK_CALC_END,     "ganchos de desenho" },
+    { onSprAdd,      K.HOOK_SPRADD,       "gancho do mapa-mundi" },
+    { onBattleEnter, K.HOOK_BATTLE_ENTER, "ganchos da batalha" },
+    { onBattleExit,  K.HOOK_BATTLE_EXIT,  "ganchos da batalha" },
+    { onBattleBack,  K.HOOK_BATTLE_BACK,  "gancho de retorno da batalha" },
+    { G.onTick,      G.HOOK,            "gancho do portao de saida" },
+    { G.onWorld,     G.HOOK_WORLD,      "gancho do portao do mapa-mundi" },
+  }
+  for _, h in ipairs(hooks) do
+    local ok, err = pcall(emu.addMemoryCallback, h[1], emu.callbackType.exec,
+                          h[2], h[2], emu.cpuType.snes)
+    if not ok then emu.log("coop: " .. h[3] .. " falhou: " .. tostring(err)) end
   end
 end
 G.publish(0)   -- zera o meu arquivo do portao (sobra de uma sessao anterior)
-emu.log("coop " .. ROLE .. " carregado")
+emu.log("coop " .. K.ROLE .. " carregado")

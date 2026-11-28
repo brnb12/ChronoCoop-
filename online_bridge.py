@@ -29,6 +29,11 @@ def files_for(role: str) -> set[str]:
         f"joint_req_{role}.txt",
         f"joint_state_{role}.bin",
         f"joint_ack_{peer}.txt",
+        # modo assistir (P1 grava, P2 confirma)
+        f"spec_in_{role}.txt",
+        f"spec_hello_{role}.txt",
+        f"spec_state_{role}.bin",
+        f"spec_ack_{role}.txt",
     }
 
 

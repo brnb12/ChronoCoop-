@@ -34,6 +34,11 @@ def outbound_files(role: str) -> set[str]:
         f"gate_{role}.txt",
         f"joint_req_{role}.txt",
         f"joint_state_{role}.bin",
+        # modo assistir
+        f"spec_in_{role}.txt",
+        f"spec_hello_{role}.txt",
+        f"spec_state_{role}.bin",
+        f"spec_ack_{role}.txt",
         # The responder writes the acknowledgement named for the requester.
         f"joint_ack_{peer}.txt",
     }

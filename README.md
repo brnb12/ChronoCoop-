@@ -41,13 +41,15 @@ Na engrenagem do launcher, configure:
 
 Um jogador clica em **Criar sala** e envia o código ao outro. O segundo clica em **Entrar com código**. O Mesen só abre depois que os dois confirmam a entrada.
 
-## Início do jogo e saves
+## Como a partida começa (modo Assistir)
 
-As duas instâncias iniciam a ROM normalmente, exibindo a tela inicial de Chrono Trigger. O launcher **não carrega nem transfere `coop_start.state`** e não injeta um save inicial automático.
+As duas instâncias abrem a ROM e mostram o menu normal de Chrono Trigger. Nos primeiros ~2 segundos ninguém aperta nada: o P1 grava o estado inicial e o P2 o carrega (a janela do P1 fica parada até o P2 confirmar). Depois, **o P2 assiste a tela do P1**: os botões do P1 são reproduzidos na janela do P2 (o P1 pode usar Novo Jogo ou Continuar).
 
-Cada jogador escolhe no próprio jogo **Novo Jogo** ou **Continuar**. Os saves normais do jogo (`.srm`) permanecem locais e não são enviados pelo servidor. Os savestates temporários usados pela mecânica de batalha conjunta continuam sendo trocados durante a partida; eles não são um ponto de partida salvo no repositório.
+Quando o jogo chega a um campo controlável com um segundo personagem na party (por exemplo, a Marle entrando), o coop liga sozinho nas duas janelas e cada jogador passa a controlar o próprio personagem. A partir daí valem os sistemas de coop (portão de saída, batalha em dupla, chat etc.).
 
-**Limite importante da versão atual:** a sincronização cooperativa só é ativada quando cada instância chega a um campo controlável com pelo menos dois personagens na party. A versão atual não sincroniza automaticamente o progresso da história, escolhas ou cutscenes. Para testar juntos, os dois jogadores precisam chegar a um estado de história equivalente e usar versões/saves compatíveis. O mod sincroniza os sistemas cooperativos já implementados depois desse ponto.
+Como o P2 recebe a memória do P1, o save do P2 não é usado e **não é sobrescrito**: o P2 joga com uma cópia da ROM chamada `ChronoCoop_P2` (o Mesen guarda o `.srm` com esse nome). Para desligar o modo Assistir, use `COOP_SPECTATE = false` no cabeçalho gerado pelo launcher (`spectate: false` na configuração).
+
+**Limites:** o modo Assistir depende de os dois emuladores terem a mesma ROM e a mesma versão do Mesen. Se a rede oscilar muito, a janela do P2 pode travar por instantes esperando o P1. O progresso da história não é sincronizado depois que o coop começa.
 
 ## Dados locais
 
@@ -59,7 +61,7 @@ Abra `run.bat` duas vezes. Em uma janela clique em **Criar sala**; na outra, **E
 
 ## Testar com outra pessoa
 
-Cada um precisa de Python, `install.bat`, Mesen, a mesma ROM (Chrono Trigger US 1.0) e o mesmo endereço `wss://` do servidor. Para começar do mesmo ponto da história, um dos dois pode copiar o save de bateria (`.srm`, na pasta `Saves` do Mesen, com o mesmo nome da ROM) para o outro e escolher **Continuar** no jogo. O plano gratuito do Render dorme quando fica parado: a primeira conexão pode levar cerca de 1 minuto.
+Cada um precisa de Python, `install.bat`, Mesen, a mesma ROM (Chrono Trigger US 1.0) e o mesmo endereço `wss://` do servidor. Não precisa copiar saves: o P2 começa assistindo o P1 (veja acima). O plano gratuito do Render dorme quando fica parado: a primeira conexão pode levar cerca de 1 minuto.
 
 ## Diagnóstico
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -263,7 +264,7 @@ class ChronoCoopApp:
 
     def _clear_session_files(self):
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        for pattern in ("state_*.txt", "state_w_*.txt", "lock_*.txt", "gate_*.txt", "joint_*", "chat_*.txt", "chat_*.tmp", "*.incoming.tmp", "online_room_code.txt", "online_start.txt", "online_status.txt"):
+        for pattern in ("state_*.txt", "state_w_*.txt", "lock_*.txt", "gate_*.txt", "joint_*", "spec_*", "chat_*.txt", "chat_*.tmp", "*.incoming.tmp", "online_room_code.txt", "online_start.txt", "online_status.txt"):
             for old in self.run_dir.glob(pattern):
                 try:
                     old.unlink()
@@ -369,6 +370,8 @@ class ChronoCoopApp:
                 game_script = self._write_script(role)
                 mesen = Path(self.cfg["mesen"])
                 rom = Path(self.cfg["rom"])
+                if role == "p2":
+                    rom = self._rom_for_p2(rom)
                 self.game = subprocess.Popen([str(mesen), str(rom), str(game_script)],
                                              cwd=str(mesen.parent))
                 self.active = True
@@ -397,6 +400,17 @@ class ChronoCoopApp:
             self._build_home()
             return
         self.root.after(150, self._poll_startup)
+
+    def _rom_for_p2(self, rom: Path) -> Path:
+        """No modo assistir o P2 recebe a memoria do P1 (inclusive o save). Para o Mesen
+        nao sobrescrever o .srm de verdade do P2, ele joga com uma copia de outro nome."""
+        copy = self.run_dir / ("ChronoCoop_P2" + rom.suffix.lower())
+        try:
+            if (not copy.is_file()) or copy.stat().st_size != rom.stat().st_size:
+                shutil.copy2(rom, copy)
+            return copy
+        except OSError:
+            return rom
 
     def _write_script(self, role: str) -> Path:
         from launcher_core import write_script

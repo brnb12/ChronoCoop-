@@ -37,11 +37,13 @@ def write_script(role: str, config: dict, run_dir: Path | None = None) -> Path:
     lua_run_dir = ascii_path(run_dir)
     near_tiles = int(config.get("near_tiles", 5))
     joint_battle = config.get("joint_battle", True) is not False
+    spectate = config.get("spectate", True) is not False
     header = (
         f'COOP_ROLE = "{role}"\n'
         f'COOP_DIR = "{str(lua_run_dir).replace(chr(92), "/")}"\n'
         f"COOP_NEAR_TILES = {near_tiles}\n"
-        f"COOP_JOINT = {'true' if joint_battle else 'false'}\n\n"
+        f"COOP_JOINT = {'true' if joint_battle else 'false'}\n"
+        f"COOP_SPECTATE = {'true' if spectate else 'false'}\n\n"
     )
     script_path = run_dir / f"{role}.lua"
     script_path.write_text(header + LUA_SOURCE.read_text(encoding="utf-8"), encoding="utf-8")
