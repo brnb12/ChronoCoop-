@@ -26,15 +26,15 @@ def ascii_path(path: Path) -> Path:
     return path
 
 
-def write_script(role: str, config: dict) -> Path:
+def write_script(role: str, config: dict, run_dir: Path | None = None) -> Path:
     if role not in {"p1", "p2"}:
         raise ValueError("O papel precisa ser p1 ou p2.")
     if not LUA_SOURCE.is_file():
         raise FileNotFoundError(f"Script Lua não encontrado: {LUA_SOURCE}")
 
-    RUN_DIR.mkdir(parents=True, exist_ok=True)
-    safe_here = ascii_path(HERE)
-    lua_run_dir = safe_here / "coop_run"
+    run_dir = Path(run_dir) if run_dir else RUN_DIR
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lua_run_dir = ascii_path(run_dir)
     near_tiles = int(config.get("near_tiles", 5))
     joint_battle = config.get("joint_battle", True) is not False
     header = (
@@ -43,6 +43,6 @@ def write_script(role: str, config: dict) -> Path:
         f"COOP_NEAR_TILES = {near_tiles}\n"
         f"COOP_JOINT = {'true' if joint_battle else 'false'}\n\n"
     )
-    script_path = RUN_DIR / f"{role}.lua"
+    script_path = run_dir / f"{role}.lua"
     script_path.write_text(header + LUA_SOURCE.read_text(encoding="utf-8"), encoding="utf-8")
     return script_path

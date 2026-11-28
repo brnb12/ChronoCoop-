@@ -52,3 +52,15 @@ Cada jogador escolhe no próprio jogo **Novo Jogo** ou **Continuar**. Os saves n
 ## Dados locais
 
 As configurações de Mesen, ROM e servidor são salvas no perfil do usuário (`%APPDATA%\ChronoCoop\coop_config.json` no Windows), fora da pasta do projeto. Assim, o salvamento funciona mesmo quando o launcher está em uma pasta sem permissão de escrita e não é enviado ao GitHub. A pasta `coop_run/` é criada localmente durante a partida e ignorada pelo Git. Não envie ROMs, saves ou savestates para o repositório.
+
+## Testar no mesmo computador (duas janelas do launcher)
+
+Abra `run.bat` duas vezes. Em uma janela clique em **Criar sala**; na outra, **Entrar com código**. Cada janela usa a própria pasta de execução (`coop_run/p1` e `coop_run/p2`), então elas não dividem arquivos de sinal. Isso simula dois computadores, inclusive a ida e volta pelo servidor. O Mesen precisa permitir mais de uma instância.
+
+## Testar com outra pessoa
+
+Cada um precisa de Python, `install.bat`, Mesen, a mesma ROM (Chrono Trigger US 1.0) e o mesmo endereço `wss://` do servidor. Para começar do mesmo ponto da história, um dos dois pode copiar o save de bateria (`.srm`, na pasta `Saves` do Mesen, com o mesmo nome da ROM) para o outro e escolher **Continuar** no jogo. O plano gratuito do Render dorme quando fica parado: a primeira conexão pode levar cerca de 1 minuto.
+
+## Diagnóstico
+
+Se algo não abrir, veja `coop_run/p1/online_bridge.log` e `coop_run/p2/online_bridge.log`.

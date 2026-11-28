@@ -29,7 +29,7 @@ def _user_config_path() -> Path:
 
 CONFIG = _user_config_path()
 LEGACY_CONFIG = HERE / "coop_config.json"
-RUN_DIR = HERE / "coop_run"
+RUN_DIR = HERE / "coop_run"  # base; cada jogador usa uma subpasta (p1 / p2)
 BRIDGE = HERE / "online_bridge.py"
 
 BG = "#111318"
@@ -57,6 +57,7 @@ class ChronoCoopApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.cfg = self._read_config()
+        self.run_dir: Path = RUN_DIR / "p1"  # definido de verdade em _start_online
         self.bridge: subprocess.Popen | None = None
         self.game: subprocess.Popen | None = None
         self.bridge_log = None
@@ -261,9 +262,9 @@ class ChronoCoopApp:
         self._start_online("join", code)
 
     def _clear_session_files(self):
-        RUN_DIR.mkdir(exist_ok=True)
-        for pattern in ("state_*.txt", "state_w_*.txt", "lock_*.txt", "gate_*.txt", "joint_*", "chat_*.txt", "chat_*.tmp", "online_room_code.txt", "online_start.txt", "online_status.txt"):
-            for old in RUN_DIR.glob(pattern):
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        for pattern in ("state_*.txt", "state_w_*.txt", "lock_*.txt", "gate_*.txt", "joint_*", "chat_*.txt", "chat_*.tmp", "*.incoming.tmp", "online_room_code.txt", "online_start.txt", "online_status.txt"):
+            for old in self.run_dir.glob(pattern):
                 try:
                     old.unlink()
                 except OSError:
@@ -273,25 +274,28 @@ class ChronoCoopApp:
         if not BRIDGE.is_file():
             messagebox.showerror("ChronoCoop", "Arquivo de conexão não encontrado.", parent=self.root)
             return
+        # Uma pasta por jogador: assim duas janelas do launcher no MESMO computador
+        # nao disputam online_start.txt, online_status.txt, state_*.txt etc.
+        self.run_dir = RUN_DIR / ("p1" if mode == "create" else "p2")
         self._clear_session_files()
         self.mode = mode
         self.starting = True
         self.code_shown = False
-        self.code_marker = RUN_DIR / "online_room_code.txt" if mode == "create" else None
-        self.start_marker = RUN_DIR / "online_start.txt"
+        self.code_marker = self.run_dir / "online_room_code.txt" if mode == "create" else None
+        self.start_marker = self.run_dir / "online_start.txt"
         server = self.cfg["server_url"].strip()
         if mode == "create":
             self._show_room_starting()
         else:
             self._show_joining()
         cmd = [sys.executable, str(BRIDGE), "--server", server,
-               "--mode", mode, "--directory", str(RUN_DIR),
+               "--mode", mode, "--directory", str(self.run_dir),
                "--start-file", str(self.start_marker)]
         if mode == "create":
             cmd += ["--code-file", str(self.code_marker)]
         else:
             cmd += ["--code", code or ""]
-        log_path = RUN_DIR / "online_bridge.log"
+        log_path = self.run_dir / "online_bridge.log"
         try:
             self.bridge_log = open(log_path, "w", encoding="utf-8", errors="replace")
             self.bridge = subprocess.Popen(cmd, cwd=str(HERE), stdout=self.bridge_log,
@@ -304,7 +308,8 @@ class ChronoCoopApp:
             messagebox.showerror("ChronoCoop", f"Não foi possível iniciar a conexão:\n{exc}", parent=self.root)
             self._build_home()
             return
-        self.deadline = time.monotonic() + (35 if mode == "create" else 100)
+        # o plano gratis do Render pode levar ~1 min para acordar
+        self.deadline = time.monotonic() + 120
         self.root.after(150, self._poll_startup)
 
     def _show_room_starting(self):
@@ -395,12 +400,12 @@ class ChronoCoopApp:
 
     def _write_script(self, role: str) -> Path:
         from launcher_core import write_script
-        return write_script(role, self.cfg)
+        return write_script(role, self.cfg, self.run_dir)
 
     def _poll_network_status(self):
         if not self.active:
             return
-        status_path = RUN_DIR / "online_status.txt"
+        status_path = self.run_dir / "online_status.txt"
         try:
             status = status_path.read_text(encoding="ascii").strip()
         except OSError:
@@ -461,7 +466,7 @@ class ChronoCoopApp:
 
     def _read_error(self) -> str:
         try:
-            lines = (RUN_DIR / "online_bridge.log").read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = (self.run_dir / "online_bridge.log").read_text(encoding="utf-8", errors="replace").splitlines()
             useful = [line for line in lines if line.strip()]
             return useful[-1] if useful else ""
         except OSError:

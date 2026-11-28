@@ -76,6 +76,7 @@ async def run(args: argparse.Namespace) -> int:
     async with websockets.connect(
         args.server.rstrip("/"),
         max_size=4 * 1024 * 1024,
+        open_timeout=90,  # Render gratis: o primeiro acesso acorda o servidor
         ping_interval=20,
         ping_timeout=20,
         close_timeout=5,
