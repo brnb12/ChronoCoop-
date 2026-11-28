@@ -6,13 +6,29 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 HERE = Path(__file__).resolve().parent
-CONFIG = HERE / "coop_config.json"
+
+
+def _user_config_path() -> Path:
+    """Guarda preferências fora da pasta do programa, que pode ser somente leitura."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
+        if base:
+            return Path(base) / "ChronoCoop" / "coop_config.json"
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if base:
+        return Path(base) / "ChronoCoop" / "coop_config.json"
+    return Path.home() / ".config" / "ChronoCoop" / "coop_config.json"
+
+
+CONFIG = _user_config_path()
+LEGACY_CONFIG = HERE / "coop_config.json"
 RUN_DIR = HERE / "coop_run"
 BRIDGE = HERE / "online_bridge.py"
 
@@ -63,22 +79,46 @@ class ChronoCoopApp:
         self.root.after(400, self._check_processes)
 
     def _read_config(self) -> dict:
-        try:
-            data = json.loads(CONFIG.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
+        # Prioriza o arquivo do perfil do usuário. Também importa a configuração
+        # antiga que algumas versões guardavam ao lado do launcher.
+        for config_path in (CONFIG, LEGACY_CONFIG):
+            try:
+                data = json.loads(config_path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
                 if "rom" not in data:
                     data["rom"] = data.get("rom_p1", "")
                 data.setdefault("mesen", "")
                 data.setdefault("server_url", "")
                 data.pop("rom_p1", None)
                 data.pop("rom_p2", None)
-                return data
-        except (OSError, json.JSONDecodeError):
-            pass
+                return {key: str(data.get(key, "") or "")
+                        for key in ("mesen", "rom", "server_url")}
+            except (OSError, json.JSONDecodeError):
+                continue
         return {"mesen": "", "rom": "", "server_url": ""}
 
     def _save_config(self):
-        CONFIG.write_text(json.dumps(self.cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        """Salva de forma atômica no perfil do usuário, sem depender da pasta do ZIP."""
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self.cfg, indent=2, ensure_ascii=False)
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", newline="\n",
+                dir=CONFIG.parent, prefix="coop_config_", suffix=".tmp", delete=False
+            ) as temp_file:
+                temp_file.write(payload)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+                temp_path = Path(temp_file.name)
+            os.replace(temp_path, CONFIG)
+        finally:
+            if temp_path is not None and temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
 
     def _build_home(self):
         self._clear()
@@ -143,14 +183,14 @@ class ChronoCoopApp:
         win.resizable(False, False)
         win.transient(self.root)
         win.grab_set()
-        win.geometry("490x330")
+        win.geometry("520x390")
         frame = tk.Frame(win, bg=BG, padx=22, pady=18)
         frame.pack(fill="both", expand=True)
         tk.Label(frame, text="Configurações", bg=BG, fg=TEXT,
                  font=("Segoe UI", 15, "bold")).pack(anchor="w", pady=(0, 14))
 
         variables = {k: tk.StringVar(value=str(self.cfg.get(k, ""))) for k in ("mesen", "rom", "server_url")}
-        fields = [("Mesen", "mesen", "exe"), ("ROM do Chrono Trigger", "rom", "rom"), ("Servidor", "server_url", None)]
+        fields = [("Mesen", "mesen", "exe"), ("ROM do Chrono Trigger", "rom", "rom"), ("Servidor (WSS)", "server_url", None)]
         for label, key, kind in fields:
             tk.Label(frame, text=label, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(5, 3))
             row = tk.Frame(frame, bg=BG)
@@ -164,7 +204,17 @@ class ChronoCoopApp:
                  font=("Segoe UI", 8)).pack(anchor="w", pady=(7, 0))
 
         def save():
-            self.cfg.update({k: v.get().strip() for k, v in variables.items()})
+            updated = {k: v.get().strip() for k, v in variables.items()}
+            # O Render exibe HTTPS no painel, mas o cliente WebSocket precisa de WSS.
+            server = updated["server_url"].strip().rstrip("/")
+            if server.startswith("https://"):
+                server = "wss://" + server[len("https://"):]
+            elif server.startswith("http://"):
+                server = "ws://" + server[len("http://"):]
+            elif server and not server.startswith(("wss://", "ws://")):
+                server = "wss://" + server
+            updated["server_url"] = server
+            self.cfg.update(updated)
             try:
                 self._save_config()
             except OSError as exc:
@@ -173,7 +223,7 @@ class ChronoCoopApp:
             win.destroy()
             self.status_var.set("Configurações salvas.")
 
-        self._button(frame, "Salvar", save, primary=True).pack(fill="x", pady=(17, 0), ipady=4)
+        self._button(frame, "Salvar", save, primary=True).pack(side="bottom", fill="x", pady=(17, 0), ipady=6)
 
     def _browse(self, variable: tk.StringVar, kind: str):
         if kind == "exe":

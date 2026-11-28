@@ -51,4 +51,4 @@ Cada jogador escolhe no próprio jogo **Novo Jogo** ou **Continuar**. Os saves n
 
 ## Dados locais
 
-O launcher cria `coop_config.json` e `coop_run/` na primeira execução. Ambos são locais e ignorados pelo Git. Não envie ROMs, saves ou savestates para o repositório.
+As configurações de Mesen, ROM e servidor são salvas no perfil do usuário (`%APPDATA%\ChronoCoop\coop_config.json` no Windows), fora da pasta do projeto. Assim, o salvamento funciona mesmo quando o launcher está em uma pasta sem permissão de escrita e não é enviado ao GitHub. A pasta `coop_run/` é criada localmente durante a partida e ignorada pelo Git. Não envie ROMs, saves ou savestates para o repositório.
