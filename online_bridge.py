@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import websockets
@@ -45,10 +46,25 @@ def inbound_files(role: str) -> set[str]:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
+    """Troca o arquivo de uma vez. No Windows, os.replace falha (PermissionError) quando o
+    Mesen está com o arquivo aberto naquele instante: tenta de novo e, se continuar
+    falhando, grava direto (o Lua confere o fim "|END" / o tamanho antes de usar)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".incoming.tmp")
     temp.write_bytes(data)
-    os.replace(temp, path)
+    for _ in range(40):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.002)
+    try:
+        path.write_bytes(data)
+    finally:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
 
 
 def stable_payload(path: Path, is_text: bool) -> bytes | None:
@@ -159,7 +175,10 @@ async def run(args: argparse.Namespace) -> int:
                     is_text = not name.endswith(".bin")
                     if is_text and data and not data.rstrip().endswith(b"|END"):
                         continue
-                    write_atomic(run_dir / name, data)
+                    try:
+                        write_atomic(run_dir / name, data)
+                    except OSError as exc:  # um arquivo que falhou não pode derrubar a ponte
+                        print(f"Bridge: não consegui gravar {name}: {exc}", file=sys.stderr, flush=True)
                 elif kind == "peer_left":
                     write_atomic(status_file, b"disconnected")
                     raise RuntimeError("O outro jogador saiu da sala.")

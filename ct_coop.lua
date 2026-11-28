@@ -1088,14 +1088,14 @@ end
 local Spec = { k = 0, phase = (COOP_SPECTATE ~= false) and "boot" or "off", note = "",
                base = 0, k0 = 0, cache = {}, last = 0, bits = {}, gate = 0,
                buffered = false, miss = 0, missed = {}, desync = false,
-               loading = false, since = 0 }
+               loading = false, since = 0, lastAdvance = 0 }
 do
 local SPEC_S0  = 120      -- poll em que o estado inicial e gravado (~2 s de boot)
 local SPEC_BUF = 30       -- folga do P2 (frames)
-local SPEC_WIN = 240      -- botoes recentes mantidos no arquivo
+local SPEC_WIN = 150      -- botoes recentes mantidos no arquivo
 local SPEC_GIVEUP_S = 180 -- tempo real maximo esperando o outro lado no inicio (s)
-local SPEC_MAXMISS = 8    -- polls seguidos sem o botao do P1 antes de desistir
-local SPEC_ITER = 200000  -- limite de tentativas por espera (caso o relogio nao exista)
+local SPEC_SILENT_S = 20  -- segundos sem NENHUM dado novo do P1 antes de desistir
+local SPEC_ITER = 1000000 -- limite de tentativas por espera (caso o relogio nao exista)
 local SPEC_ZERO = bitsToPad(0)
 
 -- IMPORTANTE: o Mesen 2 mata o script se UM callback passar de ~1 s ("Maximum execution
@@ -1104,6 +1104,14 @@ local SPEC_ZERO = bitsToPad(0)
 local function specBudget() return newWait(K.MAX_WAIT_S, SPEC_ITER) end
 
 local function specNow() return (os and os.time) and os.time() or 0 end
+
+-- Nas esperas, le arquivo no maximo a cada ~3 ms: abrir o mesmo arquivo milhares de vezes
+-- por segundo atrapalha a ponte online (no Windows ela nao consegue trocar o arquivo aberto).
+local function specDue(w)
+  local c = clock()
+  if c - (w.lastc or -1) >= 0.003 then w.lastc = c; return true end
+  return false
+end
 
 local function specWrite(name, str)
   local f = io.open(K.DIR .. "/" .. name, "w")
@@ -1139,6 +1147,7 @@ local function specPull()
   local ring = d:match("^%-?%d+|%-?%d+|([^|]*)|END")
   if not ring then return end
   Spec.last = tonumber(kk)
+  Spec.lastAdvance = specNow()
   if tonumber(b) > Spec.gate then Spec.gate = tonumber(b) end
   for idx, bits in ring:gmatch("(%d+):(%d+)") do
     idx, bits = tonumber(idx), tonumber(bits)
@@ -1152,7 +1161,7 @@ local function specWaitFor(k)
   local w = specBudget()
   while true do
     if Spec.cache[k] ~= nil or k <= Spec.gate then return true end
-    specPull()
+    if specDue(w) then specPull() end
     if Spec.cache[k] ~= nil or k <= Spec.gate then return true end
     if waitExpired(w) then return false end
   end
@@ -1162,7 +1171,7 @@ end
 local function specPrebuffer(k)
   local w = specBudget()
   while Spec.last < k + SPEC_BUF do
-    specPull()
+    if specDue(w) then specPull() end
     if waitExpired(w) then break end
   end
   Spec.buffered = true
@@ -1193,16 +1202,18 @@ end
 local function specFindState()
   local w = specBudget()
   while true do
-    local h = specRead("spec_hello_p1.txt")
-    Spec.diag = "nada do P1 chegou ainda"
-    if h then
-      local b, l = h:match("^(%-?%d+)|(%-?%d+)|END")
-      if b then
-        local d = specRead("spec_state_p1.bin", "rb")
-        Spec.diag = "estado " .. (d and #d or 0) .. "/" .. l .. " bytes"
-        if d and #d == tonumber(l) then return tonumber(b), d end
-      else
-        Spec.diag = "hello do P1 invalido"
+    if specDue(w) then
+      local h = specRead("spec_hello_p1.txt")
+      Spec.diag = "nada do P1 chegou ainda"
+      if h then
+        local b, l = h:match("^(%-?%d+)|(%-?%d+)|END")
+        if b then
+          local d = specRead("spec_state_p1.bin", "rb")
+          Spec.diag = "estado " .. (d and #d or 0) .. "/" .. l .. " bytes"
+          if d and #d == tonumber(l) then return tonumber(b), d end
+        else
+          Spec.diag = "hello do P1 invalido"
+        end
       end
     end
     if waitExpired(w) then return nil end
@@ -1217,6 +1228,7 @@ local function specLoadP2(base, data)
       return
     end
     Spec.k, Spec.base, Spec.gate = base, base, base
+    Spec.lastAdvance = specNow()
     specWrite("spec_ack_p2.txt", string.format("%d|END", base))
     emu.log("coop: estado do P1 carregado (poll " .. base .. ")")
     Spec.phase, Spec.note = "run", "assistindo o P1 (a tela e dele)"
@@ -1250,8 +1262,10 @@ specPoll = function()
   if Spec.phase == "gate" then                  -- so o P1: espera o P2 confirmar
     local w, acked = specBudget(), false
     while true do
-      local a = specRead("spec_ack_p2.txt")
-      if a and a:match("^(%-?%d+)|END") == tostring(Spec.k0) then acked = true; break end
+      if specDue(w) then
+        local a = specRead("spec_ack_p2.txt")
+        if a and a:match("^(%-?%d+)|END") == tostring(Spec.k0) then acked = true; break end
+      end
       if waitExpired(w) then break end
     end
     if acked then
@@ -1285,7 +1299,9 @@ specPoll = function()
     else
       Spec.miss = Spec.miss + 1
       Spec.missed[k] = true
-      if Spec.miss >= SPEC_MAXMISS then
+      local silent = specNow() - Spec.lastAdvance
+      if silent >= SPEC_SILENT_S or k < Spec.last - SPEC_WIN + 1 then
+        emu.log("coop: P2 perdeu o P1: " .. silent .. "s sem dados, k=" .. k .. " ultimo=" .. Spec.last)
         Spec.phase, Spec.note = "off", "perdi o sinal do P1 (jogo livre)"
         return false
       end
@@ -1308,7 +1324,12 @@ function Spec.banner()
     local t = specNow() - Spec.since
     return Spec.note .. " " .. t .. "s (sem resposta do P2)"
   end
-  if Spec.phase == "run" then return Spec.note end
+  if Spec.phase == "run" then
+    if K.ROLE == "p2" and Spec.miss > 0 then
+      return "assistindo o P1 (esperando dados dele ha " .. (specNow() - Spec.lastAdvance) .. "s)"
+    end
+    return Spec.note
+  end
   if Spec.note ~= "" then return Spec.note end
   return "aguardando campo com 2 personagens"
 end
