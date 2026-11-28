@@ -1,0 +1,54 @@
+# ChronoCoop Online
+
+Mod cooperativo online para Chrono Trigger (SNES) usando duas instâncias independentes do Mesen 2. Cada jogador controla sua própria tela; a comunicação passa por um servidor WebSocket.
+
+## Arquivos
+
+- `ChronoCoop.pyw` — abre o launcher.
+- `launcher_gui.py` — interface Criar sala / Entrar com código.
+- `launcher_core.py` — prepara o script Lua de cada jogador.
+- `ct_coop.lua` — lógica do mod no Mesen.
+- `online_bridge.py` — transporte entre os arquivos locais do Lua e o servidor.
+- `online_server.py` — servidor de salas WebSocket.
+- `requirements.txt` e `render.yaml` — dependência e configuração de publicação no Render.
+- `install.bat` e `run.bat` — instalação e abertura no Windows.
+
+## Publicar o servidor
+
+1. Crie um repositório no GitHub e envie o conteúdo desta pasta para a raiz dele.
+2. No Render, escolha **New → Blueprint** e conecte esse repositório.
+3. O Render encontra `render.yaml` e publica o serviço `chronocoop-relay`.
+4. Copie o domínio HTTPS gerado pelo Render e troque `https://` por `wss://`.
+5. Esse endereço WSS será configurado no launcher de cada jogador.
+
+O servidor não recebe a ROM nem os arquivos de save. Ele apenas encaminha as mensagens da sala entre os dois clientes.
+
+## Requisitos em cada computador
+
+- Windows 10/11.
+- Python 3.11 ou superior, com Tcl/Tk instalado.
+- Mesen 2.
+- Uma cópia local compatível de Chrono Trigger US 1.0 (`.sfc` ou `.smc`). A ROM não é distribuída neste repositório.
+- Internet.
+
+Execute `install.bat` uma vez. Depois, abra `run.bat`.
+
+Na engrenagem do launcher, configure:
+
+- **Mesen:** caminho de `Mesen.exe`.
+- **ROM do Chrono Trigger:** caminho da ROM local daquele computador.
+- **Servidor:** endereço `wss://...` obtido no Render.
+
+Um jogador clica em **Criar sala** e envia o código ao outro. O segundo clica em **Entrar com código**. O Mesen só abre depois que os dois confirmam a entrada.
+
+## Início do jogo e saves
+
+As duas instâncias iniciam a ROM normalmente, exibindo a tela inicial de Chrono Trigger. O launcher **não carrega nem transfere `coop_start.state`** e não injeta um save inicial automático.
+
+Cada jogador escolhe no próprio jogo **Novo Jogo** ou **Continuar**. Os saves normais do jogo (`.srm`) permanecem locais e não são enviados pelo servidor. Os savestates temporários usados pela mecânica de batalha conjunta continuam sendo trocados durante a partida; eles não são um ponto de partida salvo no repositório.
+
+**Limite importante da versão atual:** a sincronização cooperativa só é ativada quando cada instância chega a um campo controlável com pelo menos dois personagens na party. A versão atual não sincroniza automaticamente o progresso da história, escolhas ou cutscenes. Para testar juntos, os dois jogadores precisam chegar a um estado de história equivalente e usar versões/saves compatíveis. O mod sincroniza os sistemas cooperativos já implementados depois desse ponto.
+
+## Dados locais
+
+O launcher cria `coop_config.json` e `coop_run/` na primeira execução. Ambos são locais e ignorados pelo Git. Não envie ROMs, saves ou savestates para o repositório.

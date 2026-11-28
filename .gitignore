@@ -1,0 +1,16 @@
+# Configurações locais (caminhos do Mesen e da ROM)
+coop_config.json
+
+# Arquivos temporários e comunicação da partida
+coop_run/
+__pycache__/
+*.py[cod]
+*.log
+
+# ROMs, saves e estados do emulador (não enviar ao GitHub)
+*.sfc
+*.smc
+*.srm
+*.sav
+*.state
+*.mss
